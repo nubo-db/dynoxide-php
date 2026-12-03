@@ -1,9 +1,30 @@
 # Changelog
 
-The package is versioned in step with Dynoxide: version 1.8.1 of this package
-runs Dynoxide 1.8.1.
+The package is versioned in step with Dynoxide: version 1.8.2 of this package
+runs Dynoxide 1.8.2.
 
 ## [Unreleased]
+
+## [1.8.2] - 2026-12-03
+
+### Security
+
+- **Runs Dynoxide 1.8.2, which stops a web page reading and changing the
+  database through the HTTP server**
+  ([GHSA-9hqg-j4p2-jj98](https://github.com/nubo-db/dynoxide/security/advisories/GHSA-9hqg-j4p2-jj98),
+  High). Every earlier version of this package runs a Dynoxide that answered
+  a browser request from any origin, so while a server was running, a page
+  open in the same browser could list, read, write and delete its tables.
+  Dynoxide 1.8.2 serves a request that carries an `Origin` header only when
+  the origin is on `localhost`, `127.0.0.1` or `[::1]`, and refuses any other
+  with `403`. The AWS SDK for PHP sends no `Origin`, so tests need no change.
+  Dynoxide's
+  [changelog](https://github.com/nubo-db/dynoxide/blob/main/CHANGELOG.md#182---2026-12-03)
+  has the rest.
+
+### Changed
+
+- **Runs Dynoxide 1.8.2**, up from 1.8.1, with that release's checksums.
 
 ### Fixed
 
