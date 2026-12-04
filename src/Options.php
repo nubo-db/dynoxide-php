@@ -18,7 +18,8 @@ final class Options
      * @param string|null $dbPath a database file that survives a restart. Give each server its own.
      * @param string|null $schema a schema file whose tables exist before the server is ready
      * @param float $startTimeout seconds to wait for the server to be ready. Once it says it's upgrading
-     *        its database, it's waited for however long that takes.
+     *        its database, it's waited for however long that takes. Raise it if another process may
+     *        hold the dbPath file, since the open waits up to 30 seconds for it, and that wait counts.
      * @param (\Closure(string): void)|null $log receives the line logged once per start, saying
      *        which binary ran and where it's listening, and any warnings. Defaults to stderr.
      * @param int $port the port to listen on. 0, the default, has the operating system pick a free
@@ -26,7 +27,9 @@ final class Options
      *        needs the endpoint in advance, and needs Dynoxide 1.7.0 or later.
      * @param bool $strictTiming have tables and indexes pass through DynamoDB's CREATING, UPDATING
      *        and DELETING states, each ending once the table has been described, as an SDK waiter
-     *        does. Needs Dynoxide 1.9.0 or later. Off, a new table is ready at once.
+     *        does. Needs Dynoxide 1.9.0 or later. Off, a new table is ready at once. The server also
+     *        turns it on when DYNOXIDE_STRICT_TIMING is set in the environment, which false doesn't
+     *        override.
      */
     public function __construct(
         public readonly ?string $binary = null,

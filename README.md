@@ -65,7 +65,7 @@ The extension takes some optional parameters:
 |---|---|
 | `db-path` | Keep the data in this file, so it survives from one run to the next. Without it, the data lives in memory. |
 | `schema` | Create the tables in this file (DescribeTable JSON, as `aws dynamodb describe-table` prints it) before the tests start. |
-| `timeout` | Seconds to wait for the server to be ready. Defaults to 10. A server upgrading its database is waited for past it (see [upgrading a database file](#upgrading-a-database-file)). |
+| `timeout` | Seconds to wait for the server to be ready. Defaults to 10. A server upgrading its database is waited for past it (see [upgrading a database file](#upgrading-a-database-file)). Raise it if another process may hold the `db-path` file. |
 | `binary` | Run this Dynoxide binary instead of the one the package downloads. See [your own binary](#your-own-binary). |
 | `binary-from-path` | `true` to run the `dynoxide` on your `PATH` instead. |
 
@@ -166,7 +166,10 @@ before it's ready fails as it would against DynamoDB. A state ends once the
 table has been described, which an SDK waiter such as
 `$client->waitUntil('TableExists', ['TableName' => 'orders'])` does. It's off
 by default, so a new table is ready at once, and tables from `schema` are
-ready either way. It needs Dynoxide 1.9.0 or later.
+ready either way. It needs Dynoxide 1.9.0 or later. The server also turns it
+on when `DYNOXIDE_STRICT_TIMING` is set in its environment, and
+`'strictTiming' => false` doesn't turn it off, so unset the variable for a
+server that shouldn't use it.
 [Strict timing](https://github.com/nubo-db/dynoxide/blob/main/docs/differences-from-dynamodb.md#strict-timing)
 has the details.
 
@@ -180,6 +183,10 @@ says on stderr when it starts an upgrade, and from then `start()` and the
 extension wait for it however long it takes, rather than failing at the
 timeout. If the upgrade fails, the server exits, and the start fails with a
 `StartException` holding its last stderr lines.
+
+Raise the timeout if another process may hold the database file. The open
+waits up to 30 seconds for it, and that wait comes before the server says
+it's upgrading, so it counts against the timeout.
 
 ### The server
 
