@@ -68,9 +68,14 @@ final class ServerProcessTest extends TestCase
      */
     public function testAProcessThatHasAlreadyExitedKeepsItsStatus(): void
     {
-        $process = proc_open([PHP_BINARY, '-r', 'exit(127);'], [0 => ['pipe', 'r']], $pipes);
+        $process = proc_open([PHP_BINARY, '-r', 'exit(127);'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w']], $pipes);
         self::assertIsResource($process);
-        usleep(500_000);
+        // Its stdout reaches end of file as it exits, however long PHP takes
+        // to start on a slow runner. Asking proc_get_status() here instead
+        // would use up the status before PHP 8.3.
+        stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        usleep(100_000);
         $outputDir = $this->tempDir() . DIRECTORY_SEPARATOR . 'output';
         mkdir($outputDir);
 
