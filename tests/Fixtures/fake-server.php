@@ -4,7 +4,10 @@
 // platform. FAKE_MODE picks the behaviour. FAKE_RECORD, if set, is a file that
 // gets the arguments, the variable named 606356171, and the names of any
 // variables that are DYNOXIDE_ENCRYPTION_KEY in some case. FAKE_MARKER, if
-// set, is written when stdin reaches end-of-file.
+// set, is written when stdin reaches end-of-file. FAKE_STDERR, if set, is a
+// line written to stderr before anything else, and FAKE_DELAY the seconds
+// waited after it, in every mode; with FAKE_SPLIT set, the line is written
+// in two parts a moment apart.
 
 declare(strict_types=1);
 
@@ -20,6 +23,17 @@ if ($record !== false && $record !== '') {
         )),
     ]));
 }
+
+$first = getenv('FAKE_STDERR');
+if ($first !== false && $first !== '') {
+    if (getenv('FAKE_SPLIT')) {
+        fwrite(STDERR, substr($first, 0, 20));
+        usleep(300_000);
+        $first = substr($first, 20);
+    }
+    fwrite(STDERR, $first . "\n");
+}
+usleep((int) ((float) (getenv('FAKE_DELAY') ?: 0) * 1e6));
 
 $ready = static function (int $port = 54321, string $host = '127.0.0.1'): void {
     // Field order differs from the engine's, and there's a field the package doesn't know.

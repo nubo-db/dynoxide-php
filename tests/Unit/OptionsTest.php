@@ -32,6 +32,20 @@ final class OptionsTest extends TestCase
         self::assertSame(65535, (new Options(port: 65535))->port);
     }
 
+    public function testStrictTimingIsOffUnlessAskedFor(): void
+    {
+        self::assertFalse((new Options())->strictTiming);
+        self::assertTrue(Options::fromArray(['strictTiming' => true])->strictTiming);
+    }
+
+    public function testRefusesAStrictTimingThatIsNotABoolean(): void
+    {
+        $this->expectException(DynoxideException::class);
+        $this->expectExceptionMessage('A Dynoxide option has the wrong type');
+
+        Options::fromArray(['strictTiming' => 'yes']);
+    }
+
     public function testRefusesAPortOutOfRange(): void
     {
         foreach ([-1, 65536] as $port) {
