@@ -1,9 +1,11 @@
 # Changelog
 
-The package is versioned in step with Dynoxide: version 1.8.2 of this package
-runs Dynoxide 1.8.2.
+The package is versioned in step with Dynoxide: version 1.9.0 of this package
+runs Dynoxide 1.9.0.
 
 ## [Unreleased]
+
+## [1.9.0] - 2026-12-04
 
 ### Added
 
@@ -17,6 +19,7 @@ runs Dynoxide 1.8.2.
 
 ### Changed
 
+- **Runs Dynoxide 1.9.0**, up from 1.8.2, with that release's checksums.
 - **A server upgrading its database is waited for past the start timeout.**
   The first time Dynoxide 1.9.0 or later opens a database file an older
   version wrote, it upgrades the file before it's ready, which on a large

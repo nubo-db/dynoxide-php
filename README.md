@@ -17,9 +17,9 @@ It needs PHP 8.1 or later on Linux (x86_64 or arm64), macOS (Intel or Apple
 silicon) or Windows (x86_64). On Windows it also needs `ext-zip` to unpack the
 download, and says so if it's missing.
 
-The package is versioned in step with Dynoxide: version 1.8.2 of this package
-runs Dynoxide 1.8.2, and carries that release's checksums. A fix to the
-package alone adds a fourth part, so 1.8.2.1 would still run Dynoxide 1.8.2.
+The package is versioned in step with Dynoxide: version 1.9.0 of this package
+runs Dynoxide 1.9.0, and carries that release's checksums. A fix to the
+package alone adds a fourth part, so 1.9.0.1 would still run Dynoxide 1.9.0.
 
 ## With PHPUnit
 
@@ -334,7 +334,7 @@ $binary = Dynoxide::locate();
 
 $binary->path;          // the absolute path to run
 $binary->source;        // a Dynoxide\Binary\Source case: Option, Path, Environment, Cache or Download
-$binary->version;       // what it reports, such as 1.8.2
+$binary->version;       // what it reports, such as 1.9.0
 $binary->launcherFlags; // false for 1.6.x, which predates --ready-json and --exit-with-parent
 ```
 
