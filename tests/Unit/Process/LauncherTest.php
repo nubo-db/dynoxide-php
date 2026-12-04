@@ -267,13 +267,13 @@ final class LauncherTest extends TestCase
     {
         $started = microtime(true);
         $server = $this->start(
-            ['FAKE_MODE' => $flags ? 'ready' : 'legacy', 'FAKE_STDERR' => self::UPGRADING, 'FAKE_DELAY' => '1.5'],
+            ['FAKE_MODE' => $flags ? 'ready' : 'legacy', 'FAKE_STDERR' => self::UPGRADING, 'FAKE_DELAY' => '2.5'],
             grace: 1.0,
-            options: $this->options(timeout: 0.5),
+            options: $this->options(timeout: 1.0),
             flags: $flags,
         );
 
-        self::assertGreaterThanOrEqual(1.5, microtime(true) - $started);
+        self::assertGreaterThanOrEqual(2.5, microtime(true) - $started);
         self::assertTrue($server->isRunning());
     }
 
@@ -281,28 +281,28 @@ final class LauncherTest extends TestCase
     {
         $started = microtime(true);
         $this->start(
-            ['FAKE_STDERR' => self::UPGRADING, 'FAKE_SPLIT' => '1', 'FAKE_DELAY' => '1.5'],
-            options: $this->options(timeout: 0.5),
+            ['FAKE_STDERR' => self::UPGRADING, 'FAKE_SPLIT' => '1', 'FAKE_DELAY' => '2.5'],
+            options: $this->options(timeout: 1.0),
         );
 
-        self::assertGreaterThanOrEqual(1.5, microtime(true) - $started);
+        self::assertGreaterThanOrEqual(2.5, microtime(true) - $started);
     }
 
     public function testOnlyALineThatStartsThatWayStopsTheTimeout(): void
     {
         $this->assertStartFails(
-            ['FAKE_STDERR' => 'note: ' . self::UPGRADING, 'FAKE_DELAY' => '1.5'],
-            '/didn\'t print its ready line within 0\.5 seconds/',
-            timeout: 0.5,
+            ['FAKE_STDERR' => 'note: ' . self::UPGRADING, 'FAKE_DELAY' => '2.5'],
+            '/didn\'t print its ready line within 1 seconds/',
+            timeout: 1.0,
         );
     }
 
     public function testAServerThatExitsWhileUpgradingFailsAsOneThatExited(): void
     {
         $this->assertStartFails(
-            ['FAKE_MODE' => 'exit', 'FAKE_STDERR' => self::UPGRADING, 'FAKE_DELAY' => '0.8'],
+            ['FAKE_MODE' => 'exit', 'FAKE_STDERR' => self::UPGRADING, 'FAKE_DELAY' => '1.6'],
             '/exited with status 3 before it was ready\. Its last stderr lines:\nDynoxide is upgrading this database .*\nboom: the database is locked$/',
-            timeout: 0.3,
+            timeout: 1.0,
         );
     }
 
