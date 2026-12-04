@@ -17,9 +17,9 @@ It needs PHP 8.1 or later on Linux (x86_64 or arm64), macOS (Intel or Apple
 silicon) or Windows (x86_64). On Windows it also needs `ext-zip` to unpack the
 download, and says so if it's missing.
 
-The package is versioned in step with Dynoxide: version 1.8.2 of this package
-runs Dynoxide 1.8.2, and carries that release's checksums. A fix to the
-package alone adds a fourth part, so 1.8.2.1 would still run Dynoxide 1.8.2.
+The package is versioned in step with Dynoxide: version 1.9.0 of this package
+runs Dynoxide 1.9.0, and carries that release's checksums. A fix to the
+package alone adds a fourth part, so 1.9.0.1 would still run Dynoxide 1.9.0.
 
 ## With PHPUnit
 
@@ -65,11 +65,21 @@ The extension takes some optional parameters:
 |---|---|
 | `db-path` | Keep the data in this file, so it survives from one run to the next. Without it, the data lives in memory. |
 | `schema` | Create the tables in this file (DescribeTable JSON, as `aws dynamodb describe-table` prints it) before the tests start. |
-| `timeout` | Seconds to wait for the server to be ready. Defaults to 10. |
+| `timeout` | Seconds to wait for the server to be ready. Defaults to 10. A server upgrading its database is waited for past it (see [upgrading a database file](#upgrading-a-database-file)). Raise it if another process may hold the `db-path` file. |
 | `binary` | Run this Dynoxide binary instead of the one the package downloads. See [your own binary](#your-own-binary). |
 | `binary-from-path` | `true` to run the `dynoxide` on your `PATH` instead. |
 
 Relative paths are relative to the `phpunit.xml` they're in.
+
+The extension has no parameter for [strict timing](#strict-timing). Set
+`DYNOXIDE_STRICT_TIMING` in `phpunit.xml` instead, which the server reads
+from its environment:
+
+```xml
+<php>
+    <env name="DYNOXIDE_STRICT_TIMING" value="1"/>
+</php>
+```
 
 The server starts when the tests do, so data providers and PHPUnit's
 `bootstrap` file run before it exists and can't reach it. Create tables in
@@ -123,10 +133,10 @@ $server = Dynoxide::start([
 ]);
 ```
 
-The others are `binary`, `binaryFromPath`, `log` and `port`. `log` is a
-closure that gets the line printed once per start (which binary ran and where
-it's listening), instead of it going to stderr. Give each server its own
-`dbPath`.
+The others are `binary`, `binaryFromPath`, `log`, `port` and
+`strictTiming`. `log` is a closure that gets the line printed once per start
+(which binary ran and where it's listening), instead of it going to stderr.
+Give each server its own `dbPath`.
 
 `port` defaults to 0, which has the operating system pick a free port. That's
 what tests want, so parallel runs never collide, and the PHPUnit extension
@@ -147,6 +157,38 @@ which a `localhost` client may reach instead. On Windows, a port held by a
 socket that isn't listening can still give a plain `StartException`. A `port`
 outside 0 to 65535, or not an integer, throws a `DynoxideException` before
 anything starts.
+
+### Strict timing
+
+`'strictTiming' => true` makes tables and indexes pass through DynamoDB's
+`CREATING`, `UPDATING` and `DELETING` states, so code that uses a table
+before it's ready fails as it would against DynamoDB. A state ends once the
+table has been described, which an SDK waiter such as
+`$client->waitUntil('TableExists', ['TableName' => 'orders'])` does. It's off
+by default, so a new table is ready at once, and tables from `schema` are
+ready either way. It needs Dynoxide 1.9.0 or later. The server also turns it
+on when `DYNOXIDE_STRICT_TIMING` is set in its environment, and
+`'strictTiming' => false` doesn't turn it off, so unset the variable for a
+server that shouldn't use it.
+[Strict timing](https://github.com/nubo-db/dynoxide/blob/main/docs/differences-from-dynamodb.md#strict-timing)
+has the details.
+
+### Upgrading a database file
+
+The first time Dynoxide 1.9.0 or later opens a database file an older
+version wrote (`dbPath`, or the extension's `db-path`), it upgrades the file
+before it's ready. That's usually over in well under a second, but a file
+with millions of secondary index rows can take a minute or more. The server
+says on stderr when it starts an upgrade, and from then `start()` and the
+extension wait for it however long it takes, rather than failing at the
+timeout. If the upgrade fails, the server exits, and the start fails with a
+`StartException` holding its last stderr lines.
+
+Raise the timeout if another process may hold the database file. The open
+waits up to 30 seconds for it, and that wait comes before the server says
+it's upgrading, so it counts against the timeout.
+
+### The server
 
 A `Server` has `endpoint`, `host`, `port`, `region`, `accessKeyId` and
 `secretAccessKey`, and `clientConfig()` returns an array you can hand
@@ -292,7 +334,7 @@ $binary = Dynoxide::locate();
 
 $binary->path;          // the absolute path to run
 $binary->source;        // a Dynoxide\Binary\Source case: Option, Path, Environment, Cache or Download
-$binary->version;       // what it reports, such as 1.8.2
+$binary->version;       // what it reports, such as 1.9.0
 $binary->launcherFlags; // false for 1.6.x, which predates --ready-json and --exit-with-parent
 ```
 

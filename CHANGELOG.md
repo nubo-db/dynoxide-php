@@ -1,9 +1,32 @@
 # Changelog
 
-The package is versioned in step with Dynoxide: version 1.8.2 of this package
-runs Dynoxide 1.8.2.
+The package is versioned in step with Dynoxide: version 1.9.0 of this package
+runs Dynoxide 1.9.0.
 
 ## [Unreleased]
+
+## [1.9.0] - 2026-12-04
+
+### Added
+
+- **`start()` takes a `strictTiming` option**, which passes Dynoxide's
+  `--strict-timing`. Tables and indexes then pass through DynamoDB's
+  `CREATING`, `UPDATING` and `DELETING` states, each ending once the table
+  has been described, as an SDK waiter does. It's off by default and needs
+  Dynoxide 1.9.0 or later. The PHPUnit extension has no parameter for it:
+  set `DYNOXIDE_STRICT_TIMING` in `phpunit.xml`, which the server reads
+  itself.
+
+### Changed
+
+- **Runs Dynoxide 1.9.0**, up from 1.8.2, with that release's checksums.
+- **A server upgrading its database is waited for past the start timeout.**
+  The first time Dynoxide 1.9.0 or later opens a database file an older
+  version wrote, it upgrades the file before it's ready, which on a large
+  file can take a minute or more. It says so on stderr first, and from that
+  line `start()` and the extension wait for the ready line or for the
+  server to exit, however long either takes. An older binary never prints
+  the line, so nothing changes with one.
 
 ## [1.8.2] - 2026-12-03
 

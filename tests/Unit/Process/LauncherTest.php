@@ -21,6 +21,13 @@ final class LauncherTest extends TestCase
 {
     use TempDir;
 
+    /**
+     * What the engine writes to stderr before it upgrades a database an
+     * older Dynoxide wrote (src/storage_backend/schema.rs, upgrading_line).
+     */
+    private const UPGRADING = 'Dynoxide is upgrading this database into the layout this version reads. A large '
+        . 'database can take a while, and nothing else can use it until this is done.';
+
     /** @var list<Server> */
     private array $servers = [];
 
@@ -129,6 +136,18 @@ final class LauncherTest extends TestCase
             ['serve', '--port', '0', '--ready-json', '--exit-with-parent', '--db-path=/data/a.db', '--schema=/data/schema.json'],
             $this->recorded($record)['args'],
         );
+    }
+
+    public function testPassesStrictTimingOnlyWhenAsked(): void
+    {
+        $plain = ['serve', '--port', '0', '--ready-json', '--exit-with-parent'];
+        foreach ([[true, [...$plain, '--strict-timing']], [false, $plain]] as [$strict, $expected]) {
+            $record = $this->tempDir() . '/record-' . var_export($strict, true) . '.json';
+            $this->start(['FAKE_RECORD' => $record], options: new Options(strictTiming: $strict, log: static function (): void {
+            }));
+
+            self::assertSame($expected, $this->recorded($record)['args']);
+        }
     }
 
     public function testPassesAFixedPort(): void
@@ -240,6 +259,51 @@ final class LauncherTest extends TestCase
         $started = microtime(true);
         $this->assertStartFails(['FAKE_MODE' => 'silent'], '/didn\'t print its ready line within 0\.5 seconds\. Its last stderr lines:\nstill warming up$/', timeout: 0.5);
         self::assertLessThan(4.0, microtime(true) - $started);
+    }
+
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testAServerUpgradingItsDatabaseIsWaitedForPastTheTimeout(bool $flags): void
+    {
+        $started = microtime(true);
+        $server = $this->start(
+            ['FAKE_MODE' => $flags ? 'ready' : 'legacy', 'FAKE_STDERR' => self::UPGRADING, 'FAKE_DELAY' => '2.5'],
+            grace: 1.0,
+            options: $this->options(timeout: 1.0),
+            flags: $flags,
+        );
+
+        self::assertGreaterThanOrEqual(2.5, microtime(true) - $started);
+        self::assertTrue($server->isRunning());
+    }
+
+    public function testAnUpgradingLineWrittenInPartsStillStopsTheTimeout(): void
+    {
+        $started = microtime(true);
+        $this->start(
+            ['FAKE_STDERR' => self::UPGRADING, 'FAKE_SPLIT' => '1', 'FAKE_DELAY' => '2.5'],
+            options: $this->options(timeout: 1.0),
+        );
+
+        self::assertGreaterThanOrEqual(2.5, microtime(true) - $started);
+    }
+
+    public function testOnlyALineThatStartsThatWayStopsTheTimeout(): void
+    {
+        $this->assertStartFails(
+            ['FAKE_STDERR' => 'note: ' . self::UPGRADING, 'FAKE_DELAY' => '2.5'],
+            '/didn\'t print its ready line within 1 seconds/',
+            timeout: 1.0,
+        );
+    }
+
+    public function testAServerThatExitsWhileUpgradingFailsAsOneThatExited(): void
+    {
+        $this->assertStartFails(
+            ['FAKE_MODE' => 'exit', 'FAKE_STDERR' => self::UPGRADING, 'FAKE_DELAY' => '1.6'],
+            '/exited with status 3 before it was ready\. Its last stderr lines:\nDynoxide is upgrading this database .*\nboom: the database is locked$/',
+            timeout: 1.0,
+        );
     }
 
     public function testFailsWhenItExitsBeforeItIsReady(): void

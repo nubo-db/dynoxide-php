@@ -128,6 +128,9 @@ final class Launcher
         if ($options->schema !== null) {
             $args[] = '--schema=' . $options->schema;
         }
+        if ($options->strictTiming) {
+            $args[] = '--strict-timing';
+        }
 
         // Output goes to files: a pipe nobody reads fills up and stalls the
         // server, and PHP can't read one in the background.
@@ -185,10 +188,15 @@ final class Launcher
         return $env;
     }
 
-    /** Waits for the first stdout line of a server started with --ready-json. */
+    /**
+     * Waits for the first stdout line of a server started with --ready-json.
+     * A server that says it's upgrading its database is waited for with no
+     * limit: it prints the ready line once the upgrade is done, or exits.
+     */
     private function readyLine(ServerProcess $process, LocatedBinary $binary, float $timeout, int $port): ReadyLine
     {
         $stdout = $process->outputDir . DIRECTORY_SEPARATOR . 'stdout.log';
+        $upgrading = new UpgradeNotice($process->outputDir . DIRECTORY_SEPARATOR . 'stderr.log');
         $deadline = microtime(true) + $timeout;
         while (true) {
             $text = (string) @file_get_contents($stdout, false, null, 0, 65536);
@@ -201,7 +209,7 @@ final class Launcher
                 }
             }
             $this->checkStillRunning($process, $binary, $port);
-            if (microtime(true) >= $deadline) {
+            if (!$upgrading->seen() && microtime(true) >= $deadline) {
                 throw $this->failure($process, $binary, "didn't print its ready line within {$timeout} seconds");
             }
             usleep(self::POLL_MICROSECONDS);
@@ -211,10 +219,13 @@ final class Launcher
     /**
      * For a binary older than the launcher flags: waits for the stderr line
      * "Dynoxide listening on http://<host>:<port>", then for GET / to answer 200.
+     * An upgrading database stops the timeout here too, though no binary
+     * this old says so.
      */
     private function listeningLine(ServerProcess $process, LocatedBinary $binary, float $timeout): ReadyLine
     {
         $stderr = $process->outputDir . DIRECTORY_SEPARATOR . 'stderr.log';
+        $upgrading = new UpgradeNotice($stderr);
         $deadline = microtime(true) + $timeout;
         $ready = null;
         while (true) {
@@ -233,7 +244,7 @@ final class Launcher
                 return $ready;
             }
             $this->checkStillRunning($process, $binary);
-            if (microtime(true) >= $deadline) {
+            if (!$upgrading->seen() && microtime(true) >= $deadline) {
                 throw $this->failure(
                     $process,
                     $binary,
