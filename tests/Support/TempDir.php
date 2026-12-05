@@ -37,7 +37,12 @@ trait TempDir
     {
         if (is_link($path) || is_file($path)) {
             @chmod($path, 0600);
-            unlink($path);
+            // A server that's still closing removes its own -wal and -shm
+            // files, so one can go between the check above and here. Gone is
+            // what this wanted; anything still there is a real failure.
+            if (!@unlink($path) && (is_link($path) || file_exists($path))) {
+                throw new \RuntimeException("could not remove {$path}");
+            }
 
             return;
         }
