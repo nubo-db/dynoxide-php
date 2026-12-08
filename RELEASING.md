@@ -5,7 +5,7 @@ kinds:
 
 - **Following a Dynoxide release.** Version X.Y.Z of this package runs
   Dynoxide X.Y.Z and carries that release's checksums.
-- **A fix to the package alone.** It adds a fourth part, X.Y.Z.N, and still
+- **A change to the package alone.** It adds a fourth part, X.Y.Z.N, and still
   runs Dynoxide X.Y.Z.
 
 Packagist publishes a tag as soon as it's pushed, and the repository's tag
@@ -56,7 +56,7 @@ new version, not a retag.
 8. Check that Packagist lists the version:
    `composer show --all nubo-db/dynoxide`.
 
-## A fix to the package alone
+## A change to the package alone
 
 The same steps, with these differences:
 

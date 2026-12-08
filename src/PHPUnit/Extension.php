@@ -36,8 +36,8 @@ use PHPUnit\TextUI\Configuration\Configuration;
  *   copy, so the seed is never written. Not with db-path or reset.
  * - timeout: seconds to wait for the server to start, 10 by default.
  * - reset: true to empty every table on the server when the run starts and
- *   after each test. The tables themselves stay. A test whose setUp()
- *   throws anything other than a failed assertion isn't followed by one.
+ *   after each test, including one whose setUp() threw. The tables
+ *   themselves stay.
  * - strict-timing: true to have tables pass through CREATING, UPDATING and
  *   DELETING as in DynamoDB. False doesn't override DYNOXIDE_STRICT_TIMING
  *   in the environment, which turns it on too.

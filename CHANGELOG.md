@@ -5,6 +5,32 @@ runs Dynoxide 1.9.0.
 
 ## [Unreleased]
 
+### Added
+
+- **`Server::emptyTables()` deletes every item from a server's tables** and
+  leaves the tables, their indexes and their settings in place. Given a list
+  of names it empties only those. It returns the tables it passed over
+  because they didn't exist, were being deleted or disappeared partway
+  through.
+- **The PHPUnit extension takes a `reset` parameter.** Set to `true`, it
+  empties every table on the extension's server when the run starts and after
+  each test, including a test whose `setUp()` threw. A failed reset is a
+  PHPUnit warning, and a server that has died or stopped answering is
+  reported once rather than after every test.
+- **`start()` takes a `snapshot` option, and the extension a `snapshot`
+  parameter.** Each start runs on its own copy of a seed database file, so
+  the seed is never written and every ParaTest worker gets a copy. It can't
+  be used with `dbPath`, or in the extension with `reset`.
+- **The extension takes `strict-timing` and `log` parameters.**
+  `strict-timing` passes `strictTiming` to `start()`. `log` sends the
+  extension's lines to `stderr`, the default, to nowhere with `off`, or to a
+  file, each line starting with the worker's number under ParaTest.
+
+### Changed
+
+- **The extension's `true` or `false` parameters name themselves** in the
+  error for a value that's neither.
+
 ## [1.9.0] - 2026-12-04
 
 ### Added
