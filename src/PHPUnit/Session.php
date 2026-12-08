@@ -34,12 +34,18 @@ final class Session
     /** The ID of the test PHPUnit last prepared. */
     private ?string $prepared = null;
 
+    /** @var \Closure(Server): mixed */
+    private readonly \Closure $empty;
+
     /**
      * @param \Closure(): Server $start
      * @param bool $reset empty every table on the server once it's up and after each test
+     * @param (\Closure(Server): mixed)|null $empty what empties the server's tables, Server::emptyTables()
+     *        unless a test says otherwise
      */
-    public function __construct(private readonly \Closure $start, private readonly bool $reset = false)
+    public function __construct(private readonly \Closure $start, private readonly bool $reset = false, ?\Closure $empty = null)
     {
+        $this->empty = $empty ?? static fn (Server $server): array => $server->emptyTables(null);
     }
 
     /**
@@ -98,7 +104,7 @@ final class Session
         }
 
         try {
-            $this->server->emptyTables(null);
+            ($this->empty)($this->server);
         } catch (TableResetException $e) {
             if ($e instanceof TableResetTimeoutException || !$this->server->isRunning()) {
                 $this->resetGivenUp = true;
@@ -124,16 +130,17 @@ final class Session
     }
 
     /**
-     * Resets after a test that errored before it was prepared: one whose
-     * setUp() threw something other than a failed assertion. PHPUnit sends
-     * no Test\Finished for it, so without this what setUp() wrote would stay
-     * for the next test. A test that errors once prepared is reset when it
-     * finishes, so it isn't reset twice.
+     * Resets after a test that ended before it was prepared: one whose
+     * setUp() threw something other than a failed assertion, or called
+     * markTestSkipped() or markTestIncomplete(). PHPUnit sends no
+     * Test\Finished for it, so without this what setUp() wrote would stay
+     * for the next test. A test that ends this way once prepared is reset
+     * when it finishes, so it isn't reset twice.
      */
-    public function errored(string $test): void
+    public function endedUnprepared(string $test): void
     {
         if ($this->prepared !== $test) {
-            $this->reset('after a test whose set-up failed');
+            $this->reset('after a test that ended in its set-up');
         }
     }
 

@@ -377,7 +377,8 @@ final class DynamoClient
         return "Couldn't {$what}: {$why}.";
     }
 
-    private static function seconds(float $seconds): string
+    /** A number of seconds as messages give it: "0.5 seconds", "1 second", "10 seconds". */
+    public static function seconds(float $seconds): string
     {
         $text = rtrim(rtrim(sprintf('%.3f', $seconds), '0'), '.');
 

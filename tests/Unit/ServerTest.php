@@ -7,6 +7,8 @@ namespace Dynoxide\Tests\Unit;
 use Dynoxide\Exception\DynoxideException;
 use Dynoxide\Exception\TableResetException;
 use Dynoxide\Options;
+use Dynoxide\Process\DynamoClient;
+use Dynoxide\Process\TableEmptier;
 use Dynoxide\Server;
 use Dynoxide\Tests\Support\FakeServer;
 use Dynoxide\Tests\Support\TempDir;
@@ -286,6 +288,78 @@ final class ServerTest extends TestCase
         self::assertCount(10, array_filter($this->calls(), static fn (array $c): bool => $c[0] === 'BatchWriteItem'));
     }
 
+    /**
+     * The answers are decoded into arrays, where a key attribute named "0"
+     * looks like a list. What goes back must still be a JSON object.
+     */
+    public function testAKeyNamedZeroGoesBackAsAnObject(): void
+    {
+        $zero = self::ACTIVE;
+        $zero['Table']['KeySchema'] = [['AttributeName' => '0', 'KeyType' => 'HASH']];
+        $server = $this->responder([
+            'DescribeTable' => [self::ok($zero)],
+            'Scan' => [
+                ['body' => '{"Items":[{"0":{"S":"a"}}],"LastEvaluatedKey":{"0":{"S":"a"}}}'],
+                ['body' => '{"Items":[]}'],
+            ],
+            'BatchWriteItem' => [
+                ['body' => '{"UnprocessedItems":{"orders":[{"DeleteRequest":{"Key":{"0":{"S":"a"}}}}]}}'],
+                ['body' => '{"UnprocessedItems":{}}'],
+            ],
+        ]);
+
+        self::assertSame([], $server->emptyTables(['orders']));
+
+        $bodies = $this->bodies();
+        self::assertSame(['DescribeTable', 'Scan', 'BatchWriteItem', 'BatchWriteItem', 'Scan'], array_column($bodies, 0));
+        $key = '{"0":{"S":"a"}}';
+        self::assertStringContainsString('"Key":' . $key, $bodies[2][1], 'the first delete');
+        self::assertStringContainsString('"Key":' . $key, $bodies[3][1], 'the unprocessed delete, sent again');
+        self::assertStringContainsString('"ExclusiveStartKey":' . $key, $bodies[4][1], 'the next page of the scan');
+    }
+
+    public function testGivesUpOnATableStillCreatingAfterTheWait(): void
+    {
+        $creating = self::ACTIVE;
+        $creating['Table']['TableStatus'] = 'CREATING';
+        $server = $this->responder(['DescribeTable' => [self::ok($creating)]]);
+        $emptier = new TableEmptier(new DynamoClient($server->host, $server->port), creatingWait: 0.2);
+
+        try {
+            $emptier->emptyTables(['orders']);
+            self::fail('A table that stays CREATING should be an error.');
+        } catch (TableResetException $e) {
+            self::assertSame(
+                "Couldn't empty the table orders: it was still CREATING after 0.2 seconds. Wait for it to be ACTIVE and try again.",
+                $e->getMessage(),
+            );
+        }
+        self::assertGreaterThan(1, count($this->calls()), 'it asked again while it waited');
+        self::assertSame([], array_diff(array_column($this->calls(), 0), ['DescribeTable']));
+    }
+
+    public function testRefusesATableWithNoHashKey(): void
+    {
+        $rangeOnly = self::ACTIVE;
+        $rangeOnly['Table']['KeySchema'] = [['AttributeName' => 'b', 'KeyType' => 'RANGE']];
+        $server = $this->responder(['DescribeTable' => [self::ok($rangeOnly)]]);
+
+        $this->expectException(TableResetException::class);
+        $this->expectExceptionMessage("Couldn't empty the table orders: Dynoxide's answer to DescribeTable has no hash key in its KeySchema.");
+
+        $server->emptyTables(['orders']);
+    }
+
+    public function testRefusesAListOfTablesWithNoTableNames(): void
+    {
+        $server = $this->responder(['ListTables' => [['body' => '{}']]]);
+
+        $this->expectException(TableResetException::class);
+        $this->expectExceptionMessage("Couldn't list the server's tables: Dynoxide's answer to ListTables has no TableNames.");
+
+        $server->emptyTables();
+    }
+
     public function testRefusesAnythingButTableNames(): void
     {
         $server = $this->responder([]);
@@ -352,6 +426,21 @@ final class ServerTest extends TestCase
         }
 
         return $calls;
+    }
+
+    /** @return list<array{string, string}> each call's operation and raw request body, in order */
+    private function bodies(): array
+    {
+        $bodies = [];
+        foreach (array_filter(explode("\n", (string) file_get_contents($this->responderLog))) as $line) {
+            $request = json_decode($line, true);
+            $bodies[] = [
+                substr((string) $request['headers']['x-amz-target'], strlen('DynamoDB_20120810.')),
+                (string) $request['body'],
+            ];
+        }
+
+        return $bodies;
     }
 
     /** @param array<string, mixed> $body */

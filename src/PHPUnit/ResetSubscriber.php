@@ -10,9 +10,11 @@ use PHPUnit\Event\Test\FinishedSubscriber;
 /**
  * Empties the tables after each test, when the extension's reset parameter
  * is on. PHPUnit sends Test\Finished for a test that passed, failed or
- * errored, and for one run in a separate process, but not for one whose
- * setUp() threw anything other than a failed assertion. ErroredSubscriber
- * covers that case.
+ * errored, and for one run in a separate process, but not for one that ended
+ * before it was prepared: one whose setUp() threw anything other than a
+ * failed assertion, or called markTestSkipped() or markTestIncomplete().
+ * ErroredSubscriber, SkippedSubscriber and MarkedIncompleteSubscriber cover
+ * those cases.
  *
  * @internal
  */

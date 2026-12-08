@@ -14,7 +14,8 @@ runs Dynoxide 1.9.0.
   through.
 - **The PHPUnit extension takes a `reset` parameter.** Set to `true`, it
   empties every table on the extension's server when the run starts and after
-  each test, including a test whose `setUp()` threw. A failed reset is a
+  each test, including a test whose `setUp()` threw or called
+  `markTestSkipped()` or `markTestIncomplete()`. A failed reset is a
   PHPUnit warning, and a server that has died or stopped answering is
   reported once rather than after every test.
 - **`start()` takes a `snapshot` option, and the extension a `snapshot`

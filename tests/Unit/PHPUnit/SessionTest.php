@@ -9,6 +9,8 @@ use Dynoxide\Exception\TableResetException;
 use Dynoxide\Options;
 use Dynoxide\PHPUnit\Extension;
 use Dynoxide\PHPUnit\Session;
+use Dynoxide\Process\DynamoClient;
+use Dynoxide\Process\TableEmptier;
 use Dynoxide\Server;
 use Dynoxide\Tests\Support\FakeServer;
 use Dynoxide\Tests\Support\TempDir;
@@ -205,20 +207,40 @@ final class SessionTest extends TestCase
     }
 
     /**
-     * A test whose setUp() errored gets no Test\Finished, so its error is
-     * the cue. A test that errors once prepared is reset when it finishes.
+     * A test whose setUp() errored, skipped or was marked incomplete gets no
+     * Test\Finished, so that event is the cue. A test that ends this way once
+     * prepared is reset when it finishes.
      */
-    public function testAnErrorBeforeTheTestWasPreparedResetsAndOneAfterDoesNot(): void
+    public function testATestThatEndsBeforeItWasPreparedResetsAndOneAfterDoesNot(): void
     {
         $session = new Session($this->responder(['ListTables' => [self::NO_TABLES]]), true);
         $session->start();
 
         $session->prepared('ATest::testOne');
-        $session->errored('ATest::testOne');
-        self::assertSame(['ListTables'], $this->calls(), 'an error in a prepared test waits for Test\Finished');
+        $session->endedUnprepared('ATest::testOne');
+        self::assertSame(['ListTables'], $this->calls(), 'a prepared test waits for Test\Finished');
 
-        $session->errored('ATest::testTwo');
-        self::assertSame(['ListTables', 'ListTables'], $this->calls(), 'an error before the test was prepared resets');
+        $session->endedUnprepared('ATest::testTwo');
+        self::assertSame(['ListTables', 'ListTables'], $this->calls(), 'a test that ended before it was prepared resets');
+    }
+
+    /**
+     * A skip or incomplete in the test body comes after Test\Prepared and
+     * before Test\Finished, so that test is reset once, by Test\Finished.
+     * The next test, skipped in its setUp(), is reset on its own.
+     */
+    public function testATestThatSkipsOncePreparedIsResetOnceAndTheNextSkipInSetUpResetsAgain(): void
+    {
+        $session = new Session($this->responder(['ListTables' => [self::NO_TABLES]]), true);
+        $session->start();
+
+        $session->prepared('ATest::testOne');
+        $session->endedUnprepared('ATest::testOne');
+        $session->reset();
+        self::assertSame(['ListTables', 'ListTables'], $this->calls(), 'one reset for a test skipped in its body');
+
+        $session->endedUnprepared('ATest::testTwo');
+        self::assertSame(['ListTables', 'ListTables', 'ListTables'], $this->calls(), 'a skip in the next setUp() resets');
     }
 
     public function testResetAfterTheStopDoesNothing(): void
@@ -301,12 +323,13 @@ final class SessionTest extends TestCase
 
     public function testAServerThatHungCostsOneTimeoutNotOnePerTest(): void
     {
-        $session = new Session($this->responder(['ListTables' => [self::NO_TABLES, ['stall' => true]]]), true);
+        $session = new Session(
+            $this->responder(['ListTables' => [self::NO_TABLES, ['stall' => true]]]),
+            true,
+            static fn (Server $server): array => (new TableEmptier(new DynamoClient($server->host, $server->port, 0.5)))->emptyTables(null),
+        );
         $session->start();
         self::assertNotNull($this->started);
-        \Closure::bind(function (): void {
-            $this->callTimeout = 0.5;
-        }, $this->started, Server::class)();
 
         $started = microtime(true);
         try {

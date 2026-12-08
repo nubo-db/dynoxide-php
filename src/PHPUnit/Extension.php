@@ -36,8 +36,8 @@ use PHPUnit\TextUI\Configuration\Configuration;
  *   copy, so the seed is never written. Not with db-path or reset.
  * - timeout: seconds to wait for the server to start, 10 by default.
  * - reset: true to empty every table on the server when the run starts and
- *   after each test, including one whose setUp() threw. The tables
- *   themselves stay.
+ *   after each test, including one whose setUp() threw or called
+ *   markTestSkipped() or markTestIncomplete(). The tables themselves stay.
  * - strict-timing: true to have tables pass through CREATING, UPDATING and
  *   DELETING as in DynamoDB. False doesn't override DYNOXIDE_STRICT_TIMING
  *   in the environment, which turns it on too.
@@ -66,7 +66,15 @@ final class Extension implements PhpunitExtension
         $base = $configuration->hasConfigurationFile() ? dirname($configuration->configurationFile()) : (string) getcwd();
         $session = self::session(self::read($parameters), $base);
         try {
-            $facade->registerSubscribers(new StartSubscriber($session), new PreparedSubscriber($session), new ResetSubscriber($session), new ErroredSubscriber($session), new StopSubscriber($session));
+            $facade->registerSubscribers(
+                new StartSubscriber($session),
+                new PreparedSubscriber($session),
+                new ResetSubscriber($session),
+                new ErroredSubscriber($session),
+                new SkippedSubscriber($session),
+                new MarkedIncompleteSubscriber($session),
+                new StopSubscriber($session),
+            );
         } catch (EventFacadeIsSealedException) {
             // The ParaTest parent, which Pest --parallel also runs, loads
             // extensions after the events are sealed. It runs no tests, so it
@@ -109,8 +117,7 @@ final class Extension implements PhpunitExtension
     public static function session(array $parameters, string $base, ?\Closure $log = null, ?\Closure $start = null): Session
     {
         try {
-            $starter = self::starter($parameters, $base, $log, $start);
-            $reset = self::flag($parameters['reset'] ?? 'false', 'reset');
+            [$starter, $reset] = self::configure($parameters, $base, $log, $start);
         } catch (DynoxideException $e) {
             $starter = static fn (): Server => throw $e;
             $reset = false;
@@ -132,6 +139,20 @@ final class Extension implements PhpunitExtension
      * @return \Closure(): Server
      */
     public static function starter(array $parameters, string $base, ?\Closure $log = null, ?\Closure $start = null): \Closure
+    {
+        return self::configure($parameters, $base, $log, $start)[0];
+    }
+
+    /**
+     * Reads every parameter once, for both starter() and session(): the
+     * function that starts the server, and whether reset is on.
+     *
+     * @param array<string, string> $parameters
+     * @param (\Closure(string): void)|null $log as for starter()
+     * @param (\Closure(Options): Server)|null $start as for starter()
+     * @return array{\Closure(): Server, bool}
+     */
+    private static function configure(array $parameters, string $base, ?\Closure $log, ?\Closure $start): array
     {
         $start ??= static fn (Options $options): Server => Dynoxide::start($options);
         $path = static fn (?string $value): ?string => $value === null || $value === '' ? null : self::resolve($value, $base);
@@ -169,7 +190,7 @@ final class Extension implements PhpunitExtension
             };
         }
 
-        return static function () use ($binary, $fromPath, $dbPath, $schema, $snapshot, $timeout, $strictTiming, $log, $logFile, $start): Server {
+        $starter = static function () use ($binary, $fromPath, $dbPath, $schema, $snapshot, $timeout, $strictTiming, $log, $logFile, $start): Server {
             if ($logFile !== null) {
                 // Checked here rather than when the parameters are read, so a
                 // run that starts no server, such as --list-tests, touches no file.
@@ -191,6 +212,8 @@ final class Extension implements PhpunitExtension
 
             return $start($options);
         };
+
+        return [$starter, $reset];
     }
 
     /** @return array<string, string> */

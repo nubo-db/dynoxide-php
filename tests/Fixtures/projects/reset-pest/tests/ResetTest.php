@@ -54,3 +54,21 @@ test('after a set-up that threw', function (): void {
     ResetFixture::record('after-set-up-error');
     expect(true)->toBeTrue();
 });
+
+describe('a set-up that writes then skips', function (): void {
+    beforeEach(function (): void {
+        ResetFixture::table();
+        ResetFixture::write('from-skipped-set-up');
+        $this->markTestSkipped('set-up skipping on purpose');
+    });
+
+    test('never runs', function (): void {
+        ResetFixture::record('skipped-body-ran');
+    });
+});
+
+// Only records, as after the set-up error.
+test('after a set-up that skipped', function (): void {
+    ResetFixture::record('after-set-up-skip');
+    expect(true)->toBeTrue();
+});

@@ -131,7 +131,8 @@ server is emptied when the run starts and again after each test:
 The tables themselves stay, with their indexes and settings, so a table a
 test created is still there for the next test, just empty. The reset after
 each test also runs after a test whose `setUp()` (or Pest's `beforeEach()`)
-threw, and after a `#[RunInSeparateProcess]` test. Under ParaTest each worker
+threw or called `markTestSkipped()` or `markTestIncomplete()`, and after a
+`#[RunInSeparateProcess]` test. Under ParaTest each worker
 empties only its own server.
 
 The reset at the start clears out anything a `db-path` file kept from the

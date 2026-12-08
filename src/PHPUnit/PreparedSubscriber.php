@@ -8,8 +8,8 @@ use PHPUnit\Event\Test\Prepared;
 use PHPUnit\Event\Test\PreparedSubscriber as PhpunitPreparedSubscriber;
 
 /**
- * Tells the session which test is prepared, so an error before that point
- * can be told apart from one in the test itself.
+ * Tells the session which test is prepared, so an error, skip or incomplete
+ * before that point can be told apart from one in the test itself.
  *
  * @internal
  */

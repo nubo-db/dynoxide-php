@@ -199,19 +199,23 @@ final class PHPUnitExtensionTest extends TestCase
     /**
      * The reset project's tests each count the items left in one table, and
      * the ones that write are followed by one that counts. With reset on,
-     * every count is 0, including after a set-up that threw, which PHPUnit
-     * follows with Test\Errored but no Test\Finished. A test run in a
-     * separate process is reset after, since its events reach the parent.
+     * every count is 0, including after a set-up that threw, skipped or was
+     * marked incomplete, which PHPUnit follows with Test\Errored,
+     * Test\Skipped or Test\MarkedIncomplete but no Test\Finished.
+     * A test run in a separate process is reset after, since its events reach
+     * the parent.
      */
     private const RESET = [
         'first' => 0, 'after-passing' => 0, 'failing' => 0, 'after-failing' => 0, 'erroring' => 0,
-        'after-erroring' => 0, 'after-set-up-error' => 0, 'separate-process' => 0, 'after-separate-process' => 0,
+        'after-erroring' => 0, 'after-set-up-error' => 0, 'after-set-up-skip' => 0, 'after-set-up-incomplete' => 0, 'separate-process' => 0,
+        'after-separate-process' => 0,
     ];
 
     /** The same tests with reset off: each count includes every earlier write. */
     private const NO_RESET = [
         'first' => 0, 'after-passing' => 1, 'failing' => 1, 'after-failing' => 2, 'erroring' => 2,
-        'after-erroring' => 3, 'after-set-up-error' => 4, 'separate-process' => 4, 'after-separate-process' => 5,
+        'after-erroring' => 3, 'after-set-up-error' => 4, 'after-set-up-skip' => 5, 'after-set-up-incomplete' => 6, 'separate-process' => 6,
+        'after-separate-process' => 7,
     ];
 
     public function testResetEmptiesTheTablesAfterEachTest(): void
@@ -238,9 +242,9 @@ final class PHPUnitExtensionTest extends TestCase
      */
     private function assertResets(string $tool, string $project, array $args): void
     {
-        // Pest's project has no separate-process test.
+        // Pest's project has no separate-process or incomplete test.
         $expected = static fn (array $counts): array => $project === 'reset-pest'
-            ? array_diff_key($counts, ['separate-process' => 0, 'after-separate-process' => 0])
+            ? array_diff_key($counts, ['after-set-up-incomplete' => 0, 'separate-process' => 0, 'after-separate-process' => 0])
             : $counts;
 
         [$code, $output, $reports] = $this->runTool($tool, $this->config($project, '<parameter name="reset" value="true"/>'), $args);
@@ -264,7 +268,7 @@ final class PHPUnitExtensionTest extends TestCase
 
         $this->runTool('phpunit', $this->config('reset', $parameters('false')));
         [, $output, $reports] = $this->runTool('phpunit', $this->config('reset', $parameters('false')));
-        self::assertSame(5, self::counts($reports)['first'] ?? null, 'without reset the first test sees the last run\'s items: ' . $output);
+        self::assertSame(7, self::counts($reports)['first'] ?? null, 'without reset the first test sees the last run\'s items: ' . $output);
 
         [, $output, $reports] = $this->runTool('phpunit', $this->config('reset', $parameters('true')));
         self::assertSame(self::RESET, self::counts($reports), $output);

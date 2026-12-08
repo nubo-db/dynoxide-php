@@ -21,6 +21,6 @@ final class ErroredSubscriber implements PhpunitErroredSubscriber
 
     public function notify(Errored $event): void
     {
-        $this->session->errored($event->test()->id());
+        $this->session->endedUnprepared($event->test()->id());
     }
 }
