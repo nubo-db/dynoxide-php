@@ -30,6 +30,16 @@ final class Options
      *        does. Needs Dynoxide 1.9.0 or later. Off, a new table is ready at once. The server also
      *        turns it on when DYNOXIDE_STRICT_TIMING is set in the environment, which false doesn't
      *        override.
+     * @param string|null $snapshot a seed database file to start from. Each start copies it, and any
+     *        -wal file beside it, into the server's own temporary directory and runs on the copy, so
+     *        the seed is never written and parallel workers each get their own. The copy goes when
+     *        the server stops. A seed written by an older Dynoxide is upgraded on every start, since
+     *        only the copy is upgraded; start a server on the seed once as dbPath to upgrade it for
+     *        good. Don't use a seed another server or an import has open, because the copy may catch
+     *        it halfway through a write. On Windows the next start doesn't clear up after a run that
+     *        died of a fatal error, so that run's copy stays in a dynoxide-* directory in the system
+     *        temporary directory until it's deleted by hand. Can't be used with dbPath. A schema can
+     *        be, and adds only the tables the seed doesn't have.
      */
     public function __construct(
         public readonly ?string $binary = null,
@@ -40,12 +50,19 @@ final class Options
         public readonly ?\Closure $log = null,
         public readonly int $port = 0,
         public readonly bool $strictTiming = false,
+        public readonly ?string $snapshot = null,
     ) {
         if (!is_finite($startTimeout) || $startTimeout <= 0) {
             throw new DynoxideException('startTimeout must be more than 0 seconds, not ' . var_export($startTimeout, true) . '.');
         }
         if ($port < 0 || $port > 65535) {
             throw new DynoxideException("port must be from 0 to 65535, not {$port}.");
+        }
+        if ($snapshot !== null && $dbPath !== null) {
+            throw new DynoxideException(
+                'snapshot and dbPath can\'t be used together: dbPath runs the server on that file and keeps '
+                . 'what it writes, while snapshot runs it on a copy that is thrown away. Set one of them.',
+            );
         }
     }
 
@@ -57,7 +74,7 @@ final class Options
      */
     public static function fromArray(array $options): self
     {
-        $known = ['binary', 'binaryFromPath', 'dbPath', 'schema', 'startTimeout', 'log', 'port', 'strictTiming'];
+        $known = ['binary', 'binaryFromPath', 'dbPath', 'schema', 'startTimeout', 'log', 'port', 'strictTiming', 'snapshot'];
         $unknown = array_diff(array_keys($options), $known);
         if ($unknown !== []) {
             throw new DynoxideException(

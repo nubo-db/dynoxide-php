@@ -158,6 +158,84 @@ final class LauncherTest extends TestCase
         self::assertSame(['serve', '--port', '8123'], array_slice($this->recorded($record)['args'], 0, 3));
     }
 
+    /**
+     * The server runs on a copy in its own output directory and is never
+     * told where the seed is, so it can't write to it.
+     */
+    public function testRunsOnACopyOfTheSnapshotInItsOutputDirectory(): void
+    {
+        $seed = $this->tempDir() . '/seed.db';
+        file_put_contents($seed, 'the seed');
+        file_put_contents($seed . '-wal', 'writes not yet in the seed');
+        file_put_contents($seed . '-shm', 'an index of the -wal');
+        $record = $this->tempDir() . '/record.json';
+        $server = $this->start(['FAKE_RECORD' => $record], options: new Options(snapshot: $seed, log: static function (): void {
+        }));
+        $dir = $this->outputDir($server);
+        $copy = $dir . DIRECTORY_SEPARATOR . 'snapshot.db';
+
+        $args = $this->recorded($record)['args'];
+        self::assertSame(['serve', '--port', '0', '--ready-json', '--exit-with-parent', '--db-path=' . $copy], $args);
+        self::assertSame([], array_filter($args, static fn (string $arg): bool => str_contains($arg, $seed)), 'the seed is never named');
+        self::assertSame('the seed', file_get_contents($copy));
+        self::assertSame('writes not yet in the seed', file_get_contents($copy . '-wal'));
+        self::assertFileDoesNotExist($copy . '-shm', 'a -shm is never copied');
+
+        $server->stop();
+        self::assertDirectoryDoesNotExist($dir, 'the copy goes with the output directory');
+        self::assertSame(['the seed', 'writes not yet in the seed'], [file_get_contents($seed), file_get_contents($seed . '-wal')]);
+    }
+
+    public function testASnapshotWithoutAWalIsCopiedAlone(): void
+    {
+        $seed = $this->tempDir() . '/seed.db';
+        file_put_contents($seed, 'the seed');
+        $server = $this->start(options: new Options(snapshot: $seed, log: static function (): void {
+        }));
+
+        $copy = $this->outputDir($server) . DIRECTORY_SEPARATOR . 'snapshot.db';
+
+        self::assertSame('the seed', file_get_contents($copy));
+        self::assertFileDoesNotExist($copy . '-wal');
+    }
+
+    #[TestWith(['missing', "doesn't exist"])]
+    #[TestWith(['empty', 'is empty'])]
+    #[TestWith(['directory', 'is a directory, not a database file'])]
+    public function testRefusesASnapshotThatCannotBeUsedAndLeavesNothingBehind(string $kind, string $problem): void
+    {
+        $seed = $this->tempDir() . "/{$kind}.db";
+        match ($kind) {
+            'missing' => null,
+            'empty' => touch($seed),
+            'directory' => mkdir($seed),
+        };
+        $record = $this->tempDir() . '/record.json';
+
+        $this->assertStartFails(
+            ['FAKE_RECORD' => $record],
+            '/^The snapshot ' . preg_quote($seed, '/') . ' ' . preg_quote($problem, '/') . '\\. Set snapshot to a readable database file/',
+            options: new Options(snapshot: $seed, log: static function (): void {
+            }),
+        );
+        self::assertFileDoesNotExist($record, 'nothing was spawned');
+    }
+
+    #[Group('unix')]
+    public function testRefusesASnapshotThatCannotBeRead(): void
+    {
+        $seed = $this->tempDir() . '/locked.db';
+        file_put_contents($seed, 'the seed');
+        chmod($seed, 0000);
+
+        $this->assertStartFails(
+            [],
+            '/^The snapshot ' . preg_quote($seed, '/') . " can't be read\\./",
+            options: new Options(snapshot: $seed, log: static function (): void {
+            }),
+        );
+    }
+
     public function testATakenFixedPortIsAPortInUseException(): void
     {
         $e = $this->assertStartFails(
