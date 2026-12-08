@@ -5,6 +5,10 @@ runs Dynoxide 1.9.0.
 
 ## [Unreleased]
 
+## [1.9.0.1] - 2026-12-08
+
+Still runs Dynoxide 1.9.0.
+
 ### Added
 
 - **`Server::emptyTables()` deletes every item from a server's tables** and
