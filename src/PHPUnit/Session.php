@@ -6,6 +6,8 @@ namespace Dynoxide\PHPUnit;
 
 use Dynoxide\AwsEnvironment;
 use Dynoxide\Exception\StartException;
+use Dynoxide\Exception\TableResetException;
+use Dynoxide\Exception\TableResetTimeoutException;
 use Dynoxide\Server;
 
 /**
@@ -26,8 +28,17 @@ final class Session
 
     private ?StartException $failure = null;
 
-    /** @param \Closure(): Server $start */
-    public function __construct(private readonly \Closure $start)
+    /** Set once a reset has found the server dead or hung, after which resets are skipped. */
+    private bool $resetGivenUp = false;
+
+    /** The ID of the test PHPUnit last prepared. */
+    private ?string $prepared = null;
+
+    /**
+     * @param \Closure(): Server $start
+     * @param bool $reset empty every table on the server once it's up and after each test
+     */
+    public function __construct(private readonly \Closure $start, private readonly bool $reset = false)
     {
     }
 
@@ -38,6 +49,11 @@ final class Session
      * which the system never answers with port 1, so any DynamoDB call stays
      * away from AWS and from another worker's server. The failure is thrown
      * for PHPUnit to report.
+     *
+     * With reset on, the tables are emptied straight after, so items a
+     * database file kept from an earlier run are gone before the first test.
+     * It happens here rather than on every announcement of the start, so
+     * once per process.
      */
     public function start(): void
     {
@@ -58,6 +74,67 @@ final class Session
             );
         }
         $this->server->exportEnv();
+        $this->reset('when the run started');
+    }
+
+    /**
+     * Empties every table on the server, when reset is on. Does nothing when
+     * it's off, before the start, after the stop, and when the start failed,
+     * since that failure has been reported already and a warning per test
+     * would bury it.
+     *
+     * A server that has died or stopped answering fails the reset once, and
+     * later resets in this process are skipped, so a hung server costs one
+     * timeout rather than one per test. Any other failure is thrown every
+     * time, as the next reset may well work.
+     *
+     * @param string $when completes "Dynoxide couldn't empty its tables ..." in the message
+     * @throws TableResetException for PHPUnit to report as a warning
+     */
+    public function reset(string $when = 'after a test'): void
+    {
+        if (!$this->reset || $this->server === null || $this->resetGivenUp) {
+            return;
+        }
+
+        try {
+            $this->server->emptyTables(null);
+        } catch (TableResetException $e) {
+            if ($e instanceof TableResetTimeoutException || !$this->server->isRunning()) {
+                $this->resetGivenUp = true;
+                throw new TableResetException(
+                    "Dynoxide couldn't empty its tables {$when}, so later tests may see items earlier ones wrote, "
+                    . "and this process won't try again. {$e->getMessage()}",
+                    0,
+                    $e,
+                );
+            }
+            throw new TableResetException(
+                "Dynoxide couldn't empty its tables {$when}, so the next test may see items this one wrote. {$e->getMessage()}",
+                0,
+                $e,
+            );
+        }
+    }
+
+    /** Remembers the test PHPUnit has just prepared, its setUp() having run. */
+    public function prepared(string $test): void
+    {
+        $this->prepared = $test;
+    }
+
+    /**
+     * Resets after a test that errored before it was prepared: one whose
+     * setUp() threw something other than a failed assertion. PHPUnit sends
+     * no Test\Finished for it, so without this what setUp() wrote would stay
+     * for the next test. A test that errors once prepared is reset when it
+     * finishes, so it isn't reset twice.
+     */
+    public function errored(string $test): void
+    {
+        if ($this->prepared !== $test) {
+            $this->reset('after a test whose set-up failed');
+        }
     }
 
     /**

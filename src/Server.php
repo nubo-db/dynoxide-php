@@ -32,6 +32,12 @@ final class Server
     /** How long a table that's still being created is waited for. */
     private const CREATING_WAIT_SECONDS = 10.0;
 
+    /**
+     * Seconds each call emptyTables() makes may take. Only tests change it,
+     * to see a hung server without waiting out the full timeout.
+     */
+    private float $callTimeout = 30.0;
+
     public readonly string $region;
     public readonly string $accessKeyId;
     public readonly string $secretAccessKey;
@@ -153,7 +159,7 @@ final class Server
             }
         }
 
-        $client = new DynamoClient($this->host, $this->port);
+        $client = new DynamoClient($this->host, $this->port, $this->callTimeout);
         $skipped = [];
         foreach ($tables ?? self::listTables($client) as $table) {
             if (!self::emptyTable($client, $table)) {

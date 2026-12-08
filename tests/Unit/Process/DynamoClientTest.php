@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Dynoxide\Tests\Unit\Process;
 
 use Dynoxide\Exception\TableResetException;
+use Dynoxide\Exception\TableResetTimeoutException;
 use Dynoxide\Process\DynamoClient;
 use Dynoxide\Tests\Support\Served;
 use Dynoxide\Tests\Support\TempDir;
@@ -157,6 +158,7 @@ final class DynamoClientTest extends TestCase
             $this->client($served, 0.5)->call('Scan', ['TableName' => 'orders'], 'orders');
             self::fail('The call should have timed out.');
         } catch (TableResetException $e) {
+            self::assertInstanceOf(TableResetTimeoutException::class, $e, 'so the extension can tell a hung server');
             self::assertSame(
                 "Couldn't empty the table orders: the Dynoxide server didn't answer Scan within 0.5 seconds. It may have hung; stop it and start another.",
                 $e->getMessage(),

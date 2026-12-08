@@ -5,15 +5,19 @@ declare(strict_types=1);
 namespace Dynoxide\Tests\Unit\PHPUnit;
 
 use Dynoxide\Exception\StartException;
+use Dynoxide\Exception\TableResetException;
 use Dynoxide\Options;
 use Dynoxide\PHPUnit\Extension;
 use Dynoxide\PHPUnit\Session;
 use Dynoxide\Server;
 use Dynoxide\Tests\Support\FakeServer;
+use Dynoxide\Tests\Support\TempDir;
 use PHPUnit\Framework\TestCase;
 
 final class SessionTest extends TestCase
 {
+    use TempDir;
+
     private const NAMES = [
         'AWS_ENDPOINT_URL_DYNAMODB', 'AWS_ENDPOINT_URL_DYNAMODB_STREAMS', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_REGION',
         'AWS_DEFAULT_REGION', 'DYNAMODB_ENDPOINT', 'AWS_SESSION_TOKEN', 'AWS_IGNORE_CONFIGURED_ENDPOINT_URLS',
@@ -26,6 +30,8 @@ final class SessionTest extends TestCase
 
     private ?Server $started = null;
 
+    private string $responderLog = '';
+
     protected function setUp(): void
     {
         foreach (self::NAMES as $name) {
@@ -35,6 +41,7 @@ final class SessionTest extends TestCase
 
     protected function tearDown(): void
     {
+        $this->started?->stop();
         self::loadExtension(null);
         foreach ($this->saved as $name => [$env, $envArray, $server]) {
             putenv($env === false ? $name : "{$name}={$env}");
@@ -125,6 +132,247 @@ final class SessionTest extends TestCase
         $session->stop();
 
         self::assertSame(1, $this->starts);
+    }
+
+    /**
+     * Starts the fake server in its DynamoDB mode, answering each operation
+     * with its list of routes in turn, and logging each call.
+     *
+     * @param array<string, list<array<string, mixed>>> $routes
+     */
+    private function responder(array $routes): \Closure
+    {
+        $dir = $this->tempDir();
+        $prefixed = [];
+        foreach ($routes as $operation => $responses) {
+            $prefixed["DynamoDB_20120810.{$operation}"] = $responses;
+        }
+        file_put_contents("{$dir}/routes.json", json_encode($prefixed));
+        $this->responderLog = "{$dir}/log.jsonl";
+        file_put_contents($this->responderLog, '');
+
+        return function () use ($dir): Server {
+            $this->starts++;
+
+            // A short grace, since on Windows the responder can't see stdin close.
+            return $this->started = FakeServer::launcher(
+                ['FAKE_MODE' => 'dynamo', 'FAKE_ROUTES' => "{$dir}/routes.json", 'FAKE_LOG' => $this->responderLog],
+                graceSeconds: 0.5,
+            )->start(FakeServer::binary(), new Options(log: static function (): void {
+            }));
+        };
+    }
+
+    /** @return list<string> the operations the responder was called with, in order */
+    private function calls(): array
+    {
+        $calls = [];
+        foreach (array_filter(explode("\n", (string) file_get_contents($this->responderLog))) as $line) {
+            $calls[] = substr((string) json_decode($line, true)['headers']['x-amz-target'], strlen('DynamoDB_20120810.'));
+        }
+
+        return $calls;
+    }
+
+    private const NO_TABLES = ['body' => '{"TableNames":[]}'];
+
+    private const BROKEN = ['status' => 500, 'body' => '{"__type":"com.amazonaws.dynamodb.v20120810#InternalServerError","message":"Something broke"}'];
+
+    public function testResetIsOffByDefault(): void
+    {
+        $session = new Session($this->responder(['ListTables' => [self::NO_TABLES]]));
+
+        $session->start();
+        $session->reset();
+
+        self::assertSame([], $this->calls());
+    }
+
+    /** ParaTest announces the start once per test file; the first reset follows the one start. */
+    public function testResetsOnceAtTheStartAndAfterEachTest(): void
+    {
+        $session = new Session($this->responder(['ListTables' => [self::NO_TABLES]]), true);
+
+        $session->start();
+        $session->start();
+        $session->start();
+        self::assertSame(1, $this->starts);
+        self::assertSame(['ListTables'], $this->calls(), 'one reset however often the start is announced');
+
+        $session->reset();
+        $session->reset();
+        self::assertSame(['ListTables', 'ListTables', 'ListTables'], $this->calls());
+    }
+
+    /**
+     * A test whose setUp() errored gets no Test\Finished, so its error is
+     * the cue. A test that errors once prepared is reset when it finishes.
+     */
+    public function testAnErrorBeforeTheTestWasPreparedResetsAndOneAfterDoesNot(): void
+    {
+        $session = new Session($this->responder(['ListTables' => [self::NO_TABLES]]), true);
+        $session->start();
+
+        $session->prepared('ATest::testOne');
+        $session->errored('ATest::testOne');
+        self::assertSame(['ListTables'], $this->calls(), 'an error in a prepared test waits for Test\Finished');
+
+        $session->errored('ATest::testTwo');
+        self::assertSame(['ListTables', 'ListTables'], $this->calls(), 'an error before the test was prepared resets');
+    }
+
+    public function testResetAfterTheStopDoesNothing(): void
+    {
+        $session = new Session($this->responder(['ListTables' => [self::NO_TABLES]]), true);
+        $session->start();
+        $session->stop();
+
+        $session->reset();
+
+        self::assertSame(['ListTables'], $this->calls());
+    }
+
+    /** The start failure is reported already; a warning after every test would bury it. */
+    public function testResetAfterAFailedStartIsSilent(): void
+    {
+        $session = new Session($this->failing(), true);
+        try {
+            $session->start();
+            self::fail('expected the start to fail');
+        } catch (StartException) {
+        }
+
+        $session->reset();
+        $session->reset();
+
+        self::assertSame(1, $this->starts);
+    }
+
+    /** The environment is the server's even when the first reset fails. */
+    public function testAFailedResetIsThrownEachTime(): void
+    {
+        $session = new Session($this->responder(['ListTables' => [self::BROKEN]]), true);
+
+        foreach (['when the run started' => $session->start(...), 'after a test' => $session->reset(...)] as $when => $step) {
+            foreach ([1, 2] as $_) {
+                try {
+                    $step();
+                    self::fail('expected the reset to fail');
+                } catch (TableResetException $e) {
+                    self::assertSame(
+                        "Dynoxide couldn't empty its tables {$when}, so the next test may see items this one wrote. "
+                        . "Couldn't list the server's tables: Dynoxide refused ListTables with InternalServerError (Something broke).",
+                        $e->getMessage(),
+                    );
+                }
+                if ($when === 'when the run started') {
+                    break;
+                }
+            }
+        }
+        self::assertNotNull($this->started);
+        self::assertSame($this->started->endpoint, getenv('AWS_ENDPOINT_URL_DYNAMODB'));
+        self::assertSame(['ListTables', 'ListTables', 'ListTables'], $this->calls());
+    }
+
+    public function testAServerThatDiedFailsOneResetAndLaterOnesAreSkipped(): void
+    {
+        $session = new Session($this->responder(['ListTables' => [self::NO_TABLES]]), true);
+        $session->start();
+        self::assertNotNull($this->started);
+        // Stopped behind the session's back, as when it dies.
+        $this->started->stop();
+
+        try {
+            $session->reset();
+            self::fail('expected the reset to fail');
+        } catch (TableResetException $e) {
+            self::assertStringStartsWith(
+                "Dynoxide couldn't empty its tables after a test, so later tests may see items earlier ones wrote, "
+                . "and this process won't try again. The Dynoxide server at {$this->started->endpoint} has stopped",
+                $e->getMessage(),
+            );
+        }
+
+        $session->reset();
+        $session->reset();
+        self::assertSame(['ListTables'], $this->calls());
+    }
+
+    public function testAServerThatHungCostsOneTimeoutNotOnePerTest(): void
+    {
+        $session = new Session($this->responder(['ListTables' => [self::NO_TABLES, ['stall' => true]]]), true);
+        $session->start();
+        self::assertNotNull($this->started);
+        \Closure::bind(function (): void {
+            $this->callTimeout = 0.5;
+        }, $this->started, Server::class)();
+
+        $started = microtime(true);
+        try {
+            $session->reset();
+            self::fail('expected the reset to time out');
+        } catch (TableResetException $e) {
+            self::assertStringStartsWith(
+                "Dynoxide couldn't empty its tables after a test, so later tests may see items earlier ones wrote, "
+                . "and this process won't try again. Couldn't list the server's tables: the Dynoxide server didn't answer ListTables within 0.5 seconds.",
+                $e->getMessage(),
+            );
+        }
+        self::assertTrue($this->started->isRunning(), 'it hung rather than died');
+
+        // The responder is still stalled on the first call, so a second one
+        // would wait out the timeout and throw.
+        $again = microtime(true);
+        $session->reset();
+        $session->reset();
+        self::assertLessThan(0.25, microtime(true) - $again, 'later resets skip the hung server');
+        self::assertLessThan(5.0, $again - $started);
+    }
+
+    public function testSnapshotWithResetFailsTheStartAndKeepsTestsOffAws(): void
+    {
+        putenv('AWS_ENDPOINT_URL_DYNAMODB=https://dynamodb.eu-west-2.amazonaws.com');
+        $session = Extension::session(['snapshot' => 'seed.db', 'reset' => 'true'], '/project', start: $this->fake());
+
+        try {
+            $session->start();
+            self::fail('expected the start to fail');
+        } catch (StartException $e) {
+            self::assertStringContainsString("The Dynoxide extension's snapshot and reset parameters can't be used together", $e->getMessage());
+        }
+
+        self::assertSame(0, $this->starts);
+        self::assertSame('http://127.0.0.1:1', getenv('AWS_ENDPOINT_URL_DYNAMODB'));
+        $session->reset();
+    }
+
+    public function testALogFileThatCantBeOpenedFailsTheStartAndKeepsTestsOffAws(): void
+    {
+        putenv('AWS_ENDPOINT_URL_DYNAMODB=https://dynamodb.eu-west-2.amazonaws.com');
+        $base = $this->tempDir();
+        $session = Extension::session(['log' => 'missing/dynoxide.log', 'reset' => 'true'], $base, start: $this->fake());
+
+        try {
+            $session->start();
+            self::fail('expected the start to fail');
+        } catch (StartException $e) {
+            self::assertStringContainsString($base . DIRECTORY_SEPARATOR . 'missing/dynoxide.log', $e->getMessage());
+        }
+
+        self::assertSame(0, $this->starts);
+        self::assertSame('http://127.0.0.1:1', getenv('AWS_ENDPOINT_URL_DYNAMODB'));
+    }
+
+    public function testTheExtensionsSessionResetsWhenTheParameterSaysSo(): void
+    {
+        $start = $this->responder(['ListTables' => [self::NO_TABLES]]);
+        Extension::session([], '/project', start: static fn (): Server => $start())->start();
+        $this->started?->stop();
+        self::assertSame([], $this->calls());
+
+        Extension::session(['reset' => 'true'], '/project', start: static fn (): Server => $start())->start();
+        self::assertSame(['ListTables'], $this->calls());
     }
 
     /**

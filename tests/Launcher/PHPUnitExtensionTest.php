@@ -196,6 +196,89 @@ final class PHPUnitExtensionTest extends TestCase
         self::assertSame(1, count(file($runs, FILE_SKIP_EMPTY_LINES) ?: []), $output);
     }
 
+    /**
+     * The reset project's tests each count the items left in one table, and
+     * the ones that write are followed by one that counts. With reset on,
+     * every count is 0, including after a set-up that threw, which PHPUnit
+     * follows with Test\Errored but no Test\Finished. A test run in a
+     * separate process is reset after, since its events reach the parent.
+     */
+    private const RESET = [
+        'first' => 0, 'after-passing' => 0, 'failing' => 0, 'after-failing' => 0, 'erroring' => 0,
+        'after-erroring' => 0, 'after-set-up-error' => 0, 'separate-process' => 0, 'after-separate-process' => 0,
+    ];
+
+    /** The same tests with reset off: each count includes every earlier write. */
+    private const NO_RESET = [
+        'first' => 0, 'after-passing' => 1, 'failing' => 1, 'after-failing' => 2, 'erroring' => 2,
+        'after-erroring' => 3, 'after-set-up-error' => 4, 'separate-process' => 4, 'after-separate-process' => 5,
+    ];
+
+    public function testResetEmptiesTheTablesAfterEachTest(): void
+    {
+        $this->assertResets('phpunit', 'reset', []);
+    }
+
+    public function testResetEmptiesTheTablesAfterEachTestUnderParaTest(): void
+    {
+        $this->assertResets('paratest', 'reset', ['--processes=2']);
+    }
+
+    #[Group('pest')]
+    public function testResetEmptiesTheTablesAfterEachTestUnderPest(): void
+    {
+        $this->assertResets('pest', 'reset-pest', []);
+    }
+
+    /**
+     * Runs the project with reset on and with it off. The tests that expect
+     * an empty table fail with it off, which shows they can.
+     *
+     * @param list<string> $args
+     */
+    private function assertResets(string $tool, string $project, array $args): void
+    {
+        // Pest's project has no separate-process test.
+        $expected = static fn (array $counts): array => $project === 'reset-pest'
+            ? array_diff_key($counts, ['separate-process' => 0, 'after-separate-process' => 0])
+            : $counts;
+
+        [$code, $output, $reports] = $this->runTool($tool, $this->config($project, '<parameter name="reset" value="true"/>'), $args);
+        self::assertNotSame(0, $code, 'some tests fail or error on purpose');
+        self::assertSame($expected(self::RESET), self::counts($reports), $output);
+        self::assertStringNotContainsString("couldn't empty its tables", $output);
+        self::assertStringNotContainsString('identical to 0', $output, 'no test that expects an empty table failed');
+
+        [$code, $output, $reports] = $this->runTool($tool, $this->config($project, '<parameter name="reset" value="false"/>'), $args);
+        self::assertNotSame(0, $code);
+        self::assertSame($expected(self::NO_RESET), self::counts($reports), $output);
+        self::assertSame(3, substr_count($output, 'identical to 0'), 'the three tests that expect an empty table failed: ' . $output);
+    }
+
+    /** Reset also runs when the run starts, so items a database file kept from an earlier run are gone. */
+    public function testResetEmptiesADatabaseFileFromAnEarlierRun(): void
+    {
+        $db = $this->tempDir() . DIRECTORY_SEPARATOR . 'kept.db';
+        $parameters = static fn (string $reset): string => '<parameter name="db-path" value="' . htmlspecialchars($db) . '"/>'
+            . '<parameter name="reset" value="' . $reset . '"/>';
+
+        $this->runTool('phpunit', $this->config('reset', $parameters('false')));
+        [, $output, $reports] = $this->runTool('phpunit', $this->config('reset', $parameters('false')));
+        self::assertSame(5, self::counts($reports)['first'] ?? null, 'without reset the first test sees the last run\'s items: ' . $output);
+
+        [, $output, $reports] = $this->runTool('phpunit', $this->config('reset', $parameters('true')));
+        self::assertSame(self::RESET, self::counts($reports), $output);
+    }
+
+    /**
+     * @param list<array{label: string, count: int}> $reports
+     * @return array<string, int> each test's count, in the order the tests ran
+     */
+    private static function counts(array $reports): array
+    {
+        return array_column($reports, 'count', 'label');
+    }
+
     /** Writes a configuration for one of the fixture projects into a fresh directory. */
     private function config(string $project, string $parameters = ''): string
     {

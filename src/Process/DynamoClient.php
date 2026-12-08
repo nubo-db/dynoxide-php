@@ -6,6 +6,7 @@ namespace Dynoxide\Process;
 
 use Dynoxide\AwsEnvironment;
 use Dynoxide\Exception\TableResetException;
+use Dynoxide\Exception\TableResetTimeoutException;
 
 /**
  * Just enough of a DynamoDB client for the package to call its own server,
@@ -345,12 +346,12 @@ final class DynamoClient
         }
     }
 
-    private function timedOut(): TableResetException
+    private function timedOut(): TableResetTimeoutException
     {
-        return $this->fail(
+        return new TableResetTimeoutException($this->failure(
             "the Dynoxide server didn't answer {$this->operation} within " . self::seconds($this->timeout)
             . '. It may have hung; stop it and start another',
-        );
+        ));
     }
 
     private function cutShort(): TableResetException
@@ -363,12 +364,17 @@ final class DynamoClient
         return $this->fail("the Dynoxide server's answer to {$this->operation} has a malformed chunk");
     }
 
-    /** @param string $why what went wrong, completing "Couldn't empty the table x: " */
     private function fail(string $why, ?\Throwable $previous = null): TableResetException
+    {
+        return new TableResetException($this->failure($why), 0, $previous);
+    }
+
+    /** @param string $why what went wrong, completing "Couldn't empty the table x: " */
+    private function failure(string $why): string
     {
         $what = $this->table === null ? "list the server's tables" : "empty the table {$this->table}";
 
-        return new TableResetException("Couldn't {$what}: {$why}.", 0, $previous);
+        return "Couldn't {$what}: {$why}.";
     }
 
     private static function seconds(float $seconds): string
