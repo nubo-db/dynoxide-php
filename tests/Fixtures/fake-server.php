@@ -128,6 +128,29 @@ switch ($mode) {
             fclose($client);
         }
 
+    // Answers DynamoDB calls through http-responder.php, with the routes in
+    // the file FAKE_ROUTES and each request logged to FAKE_LOG. Stops once
+    // stdin closes, except on Windows, which can't wait on a pipe.
+    case 'dynamo':
+        require __DIR__ . '/http-responder.php';
+        $server = stream_socket_server('tcp://127.0.0.1:0');
+        $name = (string) stream_socket_get_name($server, false);
+        $ready((int) substr($name, strrpos($name, ':') + 1));
+        $windows = PHP_OS_FAMILY === 'Windows';
+        while (true) {
+            $read = $windows ? [$server] : [$server, STDIN];
+            $none = null;
+            if (@stream_select($read, $none, $none, 1) < 1) {
+                continue;
+            }
+            if (in_array(STDIN, $read, true) && fgets(STDIN) === false) {
+                exit(0);
+            }
+            if (in_array($server, $read, true) && ($client = @stream_socket_accept($server, 0)) !== false) {
+                serve($client, (string) getenv('FAKE_ROUTES'), (string) getenv('FAKE_LOG'));
+            }
+        }
+
     default:
         fwrite(STDERR, "unknown FAKE_MODE {$mode}\n");
         exit(64);
