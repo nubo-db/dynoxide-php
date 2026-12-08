@@ -62,7 +62,10 @@ final class Launcher
         }
         Leftovers::sweep($this->tempRoot, $this->graceSeconds, $this->osFamily === 'Windows');
         $dir = $this->outputDir();
-        $process = $this->spawn($binary, $options, $dir);
+        // Copied before the server starts, so a large seed doesn't count
+        // against the start timeout.
+        $dbPath = $options->snapshot === null ? $options->dbPath : self::copySnapshot($options->snapshot, $dir);
+        $process = $this->spawn($binary, $options, $dir, $dbPath);
         Registry::add($process);
         // Read only while it's running: once PHP has collected an exited
         // process its ID is free, and could belong to someone else by now.
@@ -114,7 +117,48 @@ final class Launcher
         return $dir;
     }
 
-    private function spawn(LocatedBinary $binary, Options $options, string $dir): ServerProcess
+    /**
+     * Copies a seed database into the server's output directory, so the
+     * server never opens the seed itself and stopping removes the copy with
+     * the rest of the directory. A -wal file beside the seed holds writes not
+     * yet moved into it, so it comes too. A -shm file is only an index of the
+     * -wal, which SQLite rebuilds, and a stale one could mislead it, so it
+     * doesn't.
+     *
+     * @return string the copy's path
+     */
+    private static function copySnapshot(string $seed, string $dir): string
+    {
+        $fix = 'Set snapshot to a readable database file written by Dynoxide.';
+        $problem = match (true) {
+            is_dir($seed) => 'is a directory, not a database file',
+            !is_file($seed) => "doesn't exist",
+            !is_readable($seed) => "can't be read",
+            filesize($seed) === 0 => 'is empty',
+            default => null,
+        };
+        $copy = $dir . DIRECTORY_SEPARATOR . 'snapshot.db';
+        foreach ($problem === null ? [[$seed, $copy], [$seed . '-wal', $copy . '-wal']] : [] as [$from, $to]) {
+            if ($from !== $seed && !is_file($from)) {
+                continue;
+            }
+            error_clear_last();
+            if (!@copy($from, $to)) {
+                $problem = "couldn't be copied, because {$from} couldn't be copied to {$to}: "
+                    . (error_get_last()['message'] ?? 'unknown error');
+                $fix = 'Check the file can be read and that ' . dirname($dir) . ' has room for a copy.';
+                break;
+            }
+        }
+        if ($problem !== null) {
+            ServerProcess::removeDir($dir);
+            throw new StartException("The snapshot {$seed} {$problem}. {$fix}");
+        }
+
+        return $copy;
+    }
+
+    private function spawn(LocatedBinary $binary, Options $options, string $dir, ?string $dbPath): ServerProcess
     {
         $args = [...($this->command)($binary->path), 'serve', '--port', (string) $options->port];
         if ($binary->launcherFlags) {
@@ -122,8 +166,8 @@ final class Launcher
             $args[] = '--exit-with-parent';
         }
         // One argument each, so a path starting with "-" can't be read as a flag.
-        if ($options->dbPath !== null) {
-            $args[] = '--db-path=' . $options->dbPath;
+        if ($dbPath !== null) {
+            $args[] = '--db-path=' . $dbPath;
         }
         if ($options->schema !== null) {
             $args[] = '--schema=' . $options->schema;

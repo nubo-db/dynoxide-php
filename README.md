@@ -18,7 +18,7 @@ silicon) or Windows (x86_64). On Windows it also needs `ext-zip` to unpack the
 download, and says so if it's missing.
 
 The package is versioned in step with Dynoxide: version 1.9.0 of this package
-runs Dynoxide 1.9.0, and carries that release's checksums. A fix to the
+runs Dynoxide 1.9.0, and carries that release's checksums. A change to the
 package alone adds a fourth part, so 1.9.0.1 would still run Dynoxide 1.9.0.
 
 ## With PHPUnit
@@ -68,18 +68,28 @@ The extension takes some optional parameters:
 | `timeout` | Seconds to wait for the server to be ready. Defaults to 10. A server upgrading its database is waited for past it (see [upgrading a database file](#upgrading-a-database-file)). Raise it if another process may hold the `db-path` file. |
 | `binary` | Run this Dynoxide binary instead of the one the package downloads. See [your own binary](#your-own-binary). |
 | `binary-from-path` | `true` to run the `dynoxide` on your `PATH` instead. |
+| `snapshot` | Start from a copy of this database file, which is never written. See [starting from a snapshot](#starting-from-a-snapshot). Can't be used with `db-path` or `reset`. |
+| `reset` | `true` to empty every table when the run starts and after each test. See [emptying tables between tests](#emptying-tables-between-tests). |
+| `strict-timing` | `true` to turn on [strict timing](#strict-timing). |
+| `log` | Where the extension's own lines go, such as the one saying which binary ran and where it's listening: `stderr` (the default), `off`, or a file to append them to. |
 
 Relative paths are relative to the `phpunit.xml` they're in.
 
-The extension has no parameter for [strict timing](#strict-timing). Set
-`DYNOXIDE_STRICT_TIMING` in `phpunit.xml` instead, which the server reads
-from its environment:
+`strict-timing="false"` doesn't turn strict timing off when
+`DYNOXIDE_STRICT_TIMING` is set in the environment, since the server reads
+that variable itself. Setting the variable in `phpunit.xml` works too:
 
 ```xml
 <php>
     <env name="DYNOXIDE_STRICT_TIMING" value="1"/>
 </php>
 ```
+
+`log` takes a file path relative to `phpunit.xml`, and appends to the file
+rather than replacing it. Under ParaTest each line starts with the worker's
+number, such as `[worker 2] `. The file is opened when the server starts, and
+one that can't be opened fails the start. To write to a file called `off`,
+give it as `./off`.
 
 The server starts when the tests do, so data providers and PHPUnit's
 `bootstrap` file run before it exists and can't reach it. Create tables in
@@ -109,6 +119,67 @@ On a cold cache every worker downloads the binary at once. That's safe, just
 wasteful, and `vendor/bin/dynoxide install` beforehand avoids it (see
 [CI](#ci)).
 
+## Emptying tables between tests
+
+With the extension's `reset` parameter on, every table on the extension's
+server is emptied when the run starts and again after each test:
+
+```xml
+<parameter name="reset" value="true"/>
+```
+
+The tables themselves stay, with their indexes and settings, so a table a
+test created is still there for the next test, just empty. The reset after
+each test also runs after a test whose `setUp()` (or Pest's `beforeEach()`)
+threw or called `markTestSkipped()` or `markTestIncomplete()`, and after a
+`#[RunInSeparateProcess]` test. Under ParaTest each worker
+empties only its own server.
+
+The reset at the start clears out anything a `db-path` file kept from the
+last run. It also means items written in `setUpBeforeClass()` or Pest's
+`beforeAll()` are gone once the first test has run, so write them in
+`setUp()` or `beforeEach()`. Creating tables in `setUpBeforeClass()` is still
+fine, since the tables stay.
+
+Items are deleted, 25 at a time, rather than the tables being dropped, so anything reading a table's stream sees a `REMOVE` record
+for each one.
+
+If a reset fails, PHPUnit reports a warning saying why, and later tests may
+see items earlier ones wrote. A PHPUnit warning fails the run unless
+`failOnPhpunitWarning` is set to `false`, so leave it on in a suite that
+relies on `reset`. A server that has died or stopped answering is reported
+once, and that process makes no more resets, so a hung server costs one
+timeout rather than one per test.
+
+A reset costs about 0.3 ms per empty table, plus the time to delete what the
+test wrote. With Dynoxide 1.9.0 on an Apple silicon Mac, five empty tables
+took about 2 ms, and a table holding 1,000 items took about 21 ms in memory
+and 92 ms on a database file.
+
+`reset` can't be used with `snapshot`, since the reset at the start would
+throw away the snapshot's items. And if you use `nubo-db/dynoxide-laravel`,
+leave `reset` off: its `UsesDynoxide` trait already empties its tables after
+each test, so each test would be emptied twice.
+
+### Without the extension
+
+`Server::emptyTables()` does the same for a server you started yourself:
+
+```php
+$server->emptyTables();                    // every table
+$server->emptyTables(['orders', 'users']); // only these
+```
+
+It returns the names of any tables it passed over because they didn't
+exist, were being deleted or disappeared partway through, so you can create
+them again, and `[]` when it emptied them all. It only ever reaches its own
+server, never an endpoint your app is configured with. It isn't atomic, so
+an item another client writes while it runs may survive. With strict timing,
+a table that's still `CREATING`, such as one being restored from a backup,
+is waited for, for up to 10 seconds. If the server has stopped, doesn't
+answer a call within 30 seconds or refuses one, it throws a
+`Dynoxide\Exception\TableResetException`.
+
 ## Without PHPUnit
 
 ```php
@@ -133,7 +204,7 @@ $server = Dynoxide::start([
 ]);
 ```
 
-The others are `binary`, `binaryFromPath`, `log`, `port` and
+The others are `binary`, `binaryFromPath`, `log`, `port`, `snapshot` and
 `strictTiming`. `log` is a closure that gets the line printed once per start
 (which binary ran and where it's listening), instead of it going to stderr.
 Give each server its own `dbPath`.
@@ -173,6 +244,38 @@ server that shouldn't use it.
 [Strict timing](https://github.com/nubo-db/dynoxide/blob/main/docs/differences-from-dynamodb.md#strict-timing)
 has the details.
 
+### Starting from a snapshot
+
+`snapshot` starts the server on a copy of a database file, so every run
+starts from the same data:
+
+```php
+$server = Dynoxide::start(['snapshot' => __DIR__ . '/fixtures/seed.db']);
+```
+
+Each start copies the file, and the `-wal` file beside it if there is one
+(never the `-shm`), into the server's own temporary directory and runs on the
+copy, which is deleted when the server stops. The seed itself is never
+written, and every ParaTest worker gets its own copy.
+
+A seed written by an older Dynoxide is upgraded on every start, because only
+the copy is upgraded (see [upgrading a database file](#upgrading-a-database-file)).
+Start a server on the seed once as `dbPath` to upgrade it for good.
+
+Don't point `snapshot` at a file another Dynoxide server or a
+`dynoxide import` has open. The copy isn't a consistent backup, so it can
+catch the file halfway through a write.
+
+`snapshot` can't be used with `dbPath`. It can with `schema`, which then
+creates only the tables the seed doesn't already have.
+
+On Windows, a copy left behind by a fatal error or a cancelled CI job stays
+in its `dynoxide-*` directory in the system temp directory until you delete
+it. On Linux and macOS the next start clears these up.
+
+[`dynoxide import --output`](https://github.com/nubo-db/dynoxide/blob/main/docs/import.md)
+writes a database file from a DynamoDB export, which works as a seed.
+
 ### Upgrading a database file
 
 The first time Dynoxide 1.9.0 or later opens a database file an older
@@ -192,7 +295,8 @@ it's upgrading, so it counts against the timeout.
 
 A `Server` has `endpoint`, `host`, `port`, `region`, `accessKeyId` and
 `secretAccessKey`, and `clientConfig()` returns an array you can hand
-straight to `DynamoDbClient`.
+straight to `DynamoDbClient`. `emptyTables()` deletes every item and leaves
+the tables (see [emptying tables between tests](#without-the-extension)).
 
 `stop()` is optional. A server left running stops when PHP exits, and the
 `Server` object going out of scope doesn't stop it.
@@ -218,6 +322,12 @@ environment or as `ignore_configured_endpoint_urls` in `~/.aws/config`, makes
 the SDKs skip `AWS_ENDPOINT_URL_DYNAMODB` and call AWS instead. Setting it to
 `false` overrides the config file too. It also means endpoints you've
 configured for other services are used again during the run.
+
+The variables only reach clients that read their endpoint from the
+environment. A
+client your app builds with an explicit endpoint from its own config ignores
+them and goes wherever that endpoint says, so build a test's own clients
+from `clientConfig()`.
 
 It also removes `AWS_SESSION_TOKEN`, so a real session token from CI isn't
 sent along with the dummy credentials. It leaves `AWS_ENDPOINT_URL` alone,

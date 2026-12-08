@@ -46,6 +46,36 @@ final class OptionsTest extends TestCase
         Options::fromArray(['strictTiming' => 'yes']);
     }
 
+    public function testSnapshotIsUnsetUnlessGiven(): void
+    {
+        self::assertNull((new Options())->snapshot);
+        self::assertSame('/seeds/a.db', Options::fromArray(['snapshot' => '/seeds/a.db'])->snapshot);
+    }
+
+    public function testRefusesASnapshotWithADatabaseFileNamingBoth(): void
+    {
+        foreach ([
+            static fn (): Options => new Options(dbPath: '/tmp/a.db', snapshot: '/seeds/a.db'),
+            static fn (): Options => Options::fromArray(['dbPath' => '/tmp/a.db', 'snapshot' => '/seeds/a.db']),
+        ] as $make) {
+            try {
+                $make();
+                self::fail('snapshot and dbPath were accepted together');
+            } catch (DynoxideException $e) {
+                self::assertStringContainsString("snapshot and dbPath can't be used together", $e->getMessage());
+            }
+        }
+    }
+
+    /** A wrapper that passes every option through, unset ones as null, still works. */
+    public function testANullSnapshotCountsAsUnset(): void
+    {
+        $options = Options::fromArray(['dbPath' => '/tmp/a.db', 'snapshot' => null]);
+
+        self::assertSame(['/tmp/a.db', null], [$options->dbPath, $options->snapshot]);
+        self::assertSame('/seeds/a.db', Options::fromArray(['dbPath' => null, 'snapshot' => '/seeds/a.db'])->snapshot);
+    }
+
     public function testRefusesAPortOutOfRange(): void
     {
         foreach ([-1, 65536] as $port) {
