@@ -1,9 +1,30 @@
 # Changelog
 
-The package is versioned in step with Dynoxide: version 1.9.0 of this package
-runs Dynoxide 1.9.0.
+The package is versioned in step with Dynoxide: version 1.9.1 of this package
+runs Dynoxide 1.9.1.
 
 ## [Unreleased]
+
+## [1.9.1] - 2026-12-09
+
+### Security
+
+- **Runs Dynoxide 1.9.1, which stops one crafted request crashing the HTTP
+  server**
+  ([GHSA-6qwp-pf5q-m4x4](https://github.com/nubo-db/dynoxide/security/advisories/GHSA-6qwp-pf5q-m4x4),
+  Moderate). Every earlier version of this package runs a Dynoxide built with
+  a `serde_json` that could overflow the stack on a request body built to get
+  round its nesting limit, so a single request to the server aborted it and
+  lost any data held only in memory. This package starts the server on
+  `127.0.0.1`, so only a process on the same machine could send it.
+  Dynoxide 1.9.1 answers that request with `400` and keeps running. Tests need
+  no change. Dynoxide's
+  [changelog](https://github.com/nubo-db/dynoxide/blob/main/CHANGELOG.md#191---2026-12-09)
+  has the rest.
+
+### Changed
+
+- **Runs Dynoxide 1.9.1**, up from 1.9.0, with that release's checksums.
 
 ## [1.9.0.1] - 2026-12-08
 
